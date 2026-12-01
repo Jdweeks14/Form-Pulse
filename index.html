@@ -453,7 +453,7 @@ window.dash = (() => {
     <main class="rb-main">
       <header class="rb-top">
         <div><h1 id="v-title">Overview</h1><div class="sub" id="day" data-source="card" data-field="label" data-row="0">—</div></div>
-        <div class="sub" style="max-width:34rem">Back a clear pick unless it drifts more than $0.30 at 2 minutes · each-way $5 + $5 when the place pays $2+, otherwise $10 win · paper bets</div>
+        <div class="sub" style="max-width:34rem">Back a clear pick unless it's over $7 or drifts more than $0.30 or 10% at 2 minutes · $10 place when the place pays $2+, otherwise $10 win (each-way before 1 Dec) · paper bets</div>
       </header>
 
       <!-- OVERVIEW -->
@@ -543,7 +543,7 @@ window.dash = (() => {
       <section class="rb-view" id="picks" data-view="picks" hidden>
         <article class="rb-card">
           <div class="share-row"><h2>Clear picks</h2><button class="btn primary" id="btn-share" type="button">Share picks</button></div>
-          <p class="note">Top-rated horse, 15+ points clear of the next (10+ before 27 Nov). Bet = each-way $5 + $5 when the place pays $2+, otherwise $10 win (* = planned from the latest price; the 2-minute check makes it final). Units = the bet at Sportsbet's final price, shown once the race is run: each-way = ½U win + ½U place, so a 2nd or 3rd can still make money; a Skip is no bet, so 0U.</p>
+          <p class="note">Top-rated horse, 15+ points clear of the next (10+ before 27 Nov). Bet (from 1 Dec) = no bet over $7, $10 place when the place pays $2+, otherwise $10 win; before 1 Dec each-way $5 + $5 instead of place (* = planned from the latest price; the 2-minute check makes it final). Units = the bet at Sportsbet's final price, shown once the race is run: each-way = ½U win + ½U place, so a 2nd or 3rd can still make money; a Skip is no bet, so 0U.</p>
           <div class="tbl-wrap">
             <table id="tbl-picks" data-source="picks" data-row-key="race">
               <thead><tr><th data-field="time">Time</th><th data-field="race">Race</th><th data-field="horse">Horse</th><th class="n" data-field="points">Score</th><th class="n" data-field="price">Price</th>
@@ -641,15 +641,25 @@ window.dash = (() => {
     const h = hist || rows('history'); if (h !== _hmSrc) { _hmSrc = h; _hm = new Map(); (h || []).forEach((x) => _hm.set(x.date + '|' + x.race, x)); }
     return _hm.get(r.date + '|' + r.race) || {};
   }
+  // 1 Dec (Josh) rules from RULES_FROM: no bet over $7, $10 PLACE when the place pays $2+ (was each-way), else $10 win.
+  // kind = the bet the alert logged (bet column), or for a pick with no alert the bet the rules would have made.
+  const RULES_FROM = '2026-12-01';
+  function betKind(bet, date, w, p) {
+    if (bet) return /PLACE/i.test(bet) ? 'place' : /EW|each/i.test(bet) ? 'ew' : 'win';
+    if (String(date) >= RULES_FROM) return Number(w) > 7 ? 'none' : Number(p) >= 2 ? 'place' : 'win';
+    return Number(p) >= 2 ? 'ew' : 'win';
+  }
   function betUnits(won, placed, w, p, ew) {
     if (!w) return null;
-    if (ew && p) return won ? 0.5 * (w - 1) + 0.5 * (p - 1) : placed ? -0.5 + 0.5 * (p - 1) : -1;
+    if (ew === 'none') return 0;
+    if (ew === 'place') return p ? (placed ? p - 1 : -1) : null;
+    if (ew && ew !== 'win' && p) return won ? 0.5 * (w - 1) + 0.5 * (p - 1) : placed ? -0.5 + 0.5 * (p - 1) : -1;
     return won ? w - 1 : -1;
   }
   function unitsOf(r, skips, hist) {
     if (skips && skips.has(r.date + '|' + r.race)) return Number(r.bsp) ? 0 : null;
     const h = histOf(r, hist), w = Number(r.bsp) || Number(h.final_price), p = Number(h.final_place) || Number(h.place_price) || Number(r.place_price);
-    const ew = h.bet ? /EW|each/i.test(h.bet) : r.bet ? /EW|each/i.test(r.bet) : p >= 2;
+    const ew = betKind(h.bet || r.bet, r.date, w, p);
     const won = Number(r.won) === 1 || String(r.result).toUpperCase() === 'WON';
     const placed = won || Number(r.placed) === 1 || /^placed$/i.test(String(r.result));
     return betUnits(won, placed, w, p, ew);
@@ -676,7 +686,9 @@ window.dash = (() => {
     const w = Number(r.final_price); if (!w) return null;
     if (r.alert === 'Skip') return 0;
     const p = Number(r.final_place), won = r.result === 'Won', plc = won || r.result === 'Placed';
-    const ew = r.bet ? /EW|each/i.test(r.bet) : p >= 2;
+    const kind = betKind(r.bet, r.date, w, p), ew = kind === 'ew';
+    if (kind === 'none') return 0;
+    if (kind === 'place') return p ? (plc ? 10 * (p - 1) : -10) : null;
     if (ew && p) return (won ? 5 * (w - 1) : -5) + (plc ? 5 * (p - 1) : -5);
     return won ? 10 * (w - 1) : -10;
   }
@@ -787,11 +799,13 @@ window.dash = (() => {
     box.append(document.createTextNode((z < a ? '↓ ' : z > a ? '↑ ' : '') + `$${a} → $${z}`));
     return box;
   };
-  // bet for a clear pick: each-way $5+$5 if the place pays $2+, else $10 win (final once the 2-min check has run)
+  // bet for a clear pick (final once the 2-min check has run). From 1 Dec: over $7 = skip, place $2+ = $10 place, else $10 win
   const betOf = (r) => {
-    if (r.alert === 'Skip') return { t: 'Skip', ew: false, planned: false };
-    const ew = r.alert === 'Back it' && r.bet ? /EW|each/i.test(r.bet) : Number(r.place_price) >= 2;
-    return { t: ew ? 'EW $5+$5' : '$10 Win', ew, planned: !(r.alert === 'Back it' && r.bet) };
+    if (r.alert === 'Skip') return { t: 'Skip', ew: false, kind: 'none', planned: false };
+    const done = r.alert === 'Back it' && r.bet;
+    const kind = betKind(done ? r.bet : '', r.date || now().date, r.price, r.place_price);
+    if (kind === 'none') return { t: 'Skip', ew: false, kind, planned: true };
+    return { t: kind === 'ew' ? 'EW $5+$5' : kind === 'place' ? '$10 Place' : '$10 Win', ew: kind !== 'win', kind, planned: !done };
   };
   // EW bets show win/place price, e.g. $9.00/$2.80
   const priceTxt = (r) => (betOf(r).ew && Number(r.place_price) ? money(r.price) + '/' + money(r.place_price) : money(r.price));
@@ -918,7 +932,7 @@ window.dash = (() => {
     const fact = (k, val) => { const d = el('div'); d.append(el('span', 'eyebrow', k)); const x = el('b'); if (val instanceof Node) x.append(val); else x.textContent = val; d.append(x); return d; };
     facts.append(fact('Sportsbet', money(r.price) + (r.place_price ? '  ·  plc ' + money(r.place_price) : '')), fact('Price move', spark(r.flucs)), fact('Win probability', pct(r.win_prob)), fact('Confidence', confPill(r.confidence)), fact('Clear by', '+' + Number(r.gap).toFixed(1) + ' pts'),
       fact('2-min check', r.alert === 'Back it' ? '🔥 Back it' : r.alert === 'Skip' ? '⚠️ Skip, drifted' : 'Due 2 min before'),
-      fact('Bet', (() => { const b = betOf(r); return b.t === 'Skip' ? 'No bet' : (b.ew ? 'Each-way $5 win + $5 place' : '$10 win') + (b.planned ? ' (if backed)' : ''); })()),
+      fact('Bet', (() => { const b = betOf(r); return b.t === 'Skip' ? 'No bet' + (b.kind === 'none' ? ' (over $7)' : '') : (b.kind === 'ew' ? 'Each-way $5 win + $5 place' : b.kind === 'place' ? '$10 place' : '$10 win') + (b.planned ? ' (if backed)' : ''); })()),
       fact('Result', resPill(r.result, r.pos)));
     const ul = el('ul', 'why');
     (r.reasons || '').split(' | ').filter(Boolean).forEach((x) => ul.append(el('li', null, x)));
@@ -989,7 +1003,7 @@ window.dash = (() => {
       const p = flucs(r.flucs), mvTxt = p.length > 1 ? (p[p.length - 1] < p[0] ? '↓' : p[p.length - 1] > p[0] ? '↑' : '→') + Math.abs(Math.round(100 * (p[p.length - 1] / p[0] - 1))) + '%' : '—';
       const mvChip = chip('Move', mvTxt); if (p.length > 1) mvChip.classList.add(p[p.length - 1] < p[0] ? 'firm' : p[p.length - 1] > p[0] ? 'drift' : 'flat');
       o.append(chip('Score', String(Math.round(r.points)), r.confidence === 'HIGH'), chip('Price', priceTxt(r)), mvChip,
-        past(r) ? (() => { const s = el('span'); s.append(el('small', null, 'Result'), resPill(r.result, r.pos)); return s; })() : (() => { const b = betOf(r), s = el('span', b.ew ? 'hl' : ''); s.append(el('small', null, 'Bet'), document.createTextNode(b.t === 'EW $5+$5' ? 'EW' : b.t === '$10 Win' ? 'Win' : 'Skip')); return s; })());
+        past(r) ? (() => { const s = el('span'); s.append(el('small', null, 'Result'), resPill(r.result, r.pos)); return s; })() : (() => { const b = betOf(r), s = el('span', b.ew ? 'hl' : ''); s.append(el('small', null, 'Bet'), document.createTextNode(b.t === 'EW $5+$5' ? 'EW' : b.t === '$10 Place' ? 'Place' : b.t === '$10 Win' ? 'Win' : 'Skip')); return s; })());
       row.append(el('div', 't', hm(r.time).replace(' ', ' ')), h, o);
       row.style.cursor = 'pointer'; row.addEventListener('click', () => openRace(r.track, r.race_no));
       box.append(row);
@@ -1159,7 +1173,7 @@ window.dash = (() => {
       const tr = el('tr', past(r) ? 'past' : '');
       tr.append(td(hm(r.time)), td(r.race), td(`#${r.tab_no} ${r.horse}`), td(String(Math.round(r.points)), 'n'), td(priceTxt(r), 'n'), td(pct(r.win_prob), 'n hn'),
         td(confPill(r.confidence)), td((() => { const b = betOf(r); return b.t + (b.planned && b.t !== 'Skip' ? '*' : ''); })(), 'hn'), td(resPill(r.result, r.pos)),
-        unitsTd(r.result && !/not run/i.test(r.result) ? (r.alert === 'Skip' ? (Number(r.bsp) ? 0 : null) : unitsOf({ ...r, bet: betOf(r).ew ? 'EW' : 'WIN' })) : null));
+        unitsTd(r.result && !/not run/i.test(r.result) ? (r.alert === 'Skip' ? (Number(r.bsp) ? 0 : null) : unitsOf({ ...r, bet: { ew: 'EW', place: 'PLACE', win: 'WIN', none: '' }[betOf(r).kind] })) : null));
       tb.append(tr);
     });
   }
